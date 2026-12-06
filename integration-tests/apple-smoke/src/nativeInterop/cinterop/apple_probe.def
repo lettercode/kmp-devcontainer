@@ -1,0 +1,2 @@
+headers = apple_probe.h
+package = smoke.appleprobe

@@ -1,0 +1,10 @@
+{
+  "name": "Kotlin Multiplatform",
+  "image": "ghcr.io/lettercode/kmp-devcontainer:1",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+  "workspaceFolder": "/workspace",
+  "mounts": [
+    "source=${localEnv:HOME}/.m2,target=/home/node/.m2,type=bind"
+  ],
+  "remoteUser": "node"
+}
