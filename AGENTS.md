@@ -23,8 +23,7 @@ Keep these files and CI coverage in sync.
 The devcontainer targets are JVM, Android, wasmJs, linuxX64, linuxArm64, mingwX64, androidNativeArm64, androidNativeX64, and androidNativeX86.
 The image runs on Linux: targets that need another CPU architecture are cross-compiled in the container, then their outputs must be exercised by CI on an appropriate native runner when that is supported.
 Apple targets are excluded from the devcontainer flow because Apple SDKs and C interop require macOS with Xcode.
-Build and test Apple targets in a separate native macOS CI job, and distinguish target compilation, framework linking, and runtime test coverage.
-Be precise about which stages compile and which stages execute; a successful cross-compile alone is not a native runtime check.
+Apple targets are also excluded from this repository's CI; consumers own Apple builds and tests in their macOS and Xcode workflows.
 
 ## CI and integration coverage
 
@@ -32,8 +31,7 @@ CI builds the image and a small Kotlin Multiplatform smoke fixture, rather than 
 The standard `org.jetbrains.kotlin.multiplatform` plugin configures targets and source sets in `integration-tests/shared/`; Android instrumentation is hosted by the separate `integration-tests/android-app/` application module.
 The Linux fixture exercises Rust JNI and C interop and executes artifacts on suitable runners.
 The `mingwX64` artifact is cross-compiled and staged in the container and run on a native Windows x64 runner.
-The standalone Apple fixture builds all supported Apple targets, calls a C interop function from its tests, and runs on macOS and available Apple simulators.
-It does not validate Gradle or Kotlin Gradle Plugin compatibility for consuming projects, which use their own Gradle wrappers.
+The integration fixture does not validate Gradle or Kotlin Gradle Plugin compatibility for consuming projects, which use their own Gradle wrappers.
 Keep host-specific execution on runners matching the output platform.
 Make target-to-runner mappings explicit and keep them aligned with the README and workflow matrix.
 If an output cannot be run in the available CI environment, say so clearly instead of reporting it as runtime-tested.
