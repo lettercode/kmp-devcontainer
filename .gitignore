@@ -1,0 +1,5 @@
+/.idea/
+/integration-tests/.gradle/
+/integration-tests/**/.gradle/
+/integration-tests/**/build/
+/integration-tests/kotlin-js-store/

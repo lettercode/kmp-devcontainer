@@ -1,0 +1,245 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-container-and-integration-artifacts:
+    name: Build devcontainer, then Kotlin target artifacts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Prepare Gradle, Kotlin/Native, and artifact directories
+        run: |
+          mkdir -p "$RUNNER_TEMP/kmp-gradle-cache" "$RUNNER_TEMP/kmp-konan-cache" \
+            "$RUNNER_TEMP/kmp-gradle-build/shared" "$RUNNER_TEMP/kmp-gradle-build/android-app" \
+            "$RUNNER_TEMP/kmp-kotlin-js-store" "$RUNNER_TEMP/kmp-integration-artifacts" \
+            "$GITHUB_WORKSPACE/integration-tests/shared/build" \
+            "$GITHUB_WORKSPACE/integration-tests/android-app/build" \
+            "$GITHUB_WORKSPACE/integration-tests/kotlin-js-store"
+          # Gradle 9.7 requires project directories to be writable. The container
+          # runs as node, while the checkout belongs to the GitHub runner.
+          chmod a+rwX "$GITHUB_WORKSPACE/integration-tests" \
+            "$GITHUB_WORKSPACE/integration-tests/shared" \
+            "$GITHUB_WORKSPACE/integration-tests/android-app"
+          chmod -R a+rwX "$RUNNER_TEMP/kmp-gradle-cache" "$RUNNER_TEMP/kmp-konan-cache" \
+            "$RUNNER_TEMP/kmp-gradle-build" "$RUNNER_TEMP/kmp-kotlin-js-store" \
+            "$RUNNER_TEMP/kmp-integration-artifacts"
+
+      - name: Cache Gradle and Kotlin/Native files
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/kmp-gradle-cache
+            ${{ runner.temp }}/kmp-konan-cache
+          key: kmp-gradle-${{ hashFiles('integration-tests/**', 'Dockerfile') }}
+          restore-keys: |
+            kmp-gradle-
+
+      - name: Make the restored build caches writable in the container
+        run: chmod -R a+rwX "$RUNNER_TEMP/kmp-gradle-cache" "$RUNNER_TEMP/kmp-konan-cache"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build devcontainer image from Dockerfile
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          tags: kmp-devcontainer:ci
+          load: true
+          cache-from: type=gha,scope=kmp-devcontainer
+          cache-to: type=gha,mode=max,scope=kmp-devcontainer,ignore-error=true
+
+      - name: Build Linux, Windows, Android, and Wasm targets and stage artifacts in the container
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace" \
+            --mount "type=bind,source=$RUNNER_TEMP/kmp-integration-artifacts,target=/artifacts" \
+            --mount "type=bind,source=$RUNNER_TEMP/kmp-gradle-cache,target=/home/node/.gradle" \
+            --mount "type=bind,source=$RUNNER_TEMP/kmp-konan-cache,target=/home/node/.konan" \
+            --mount "type=bind,source=$RUNNER_TEMP/kmp-gradle-build/shared,target=/workspace/integration-tests/shared/build" \
+            --mount "type=bind,source=$RUNNER_TEMP/kmp-gradle-build/android-app,target=/workspace/integration-tests/android-app/build" \
+            --mount "type=bind,source=$RUNNER_TEMP/kmp-kotlin-js-store,target=/workspace/integration-tests/kotlin-js-store" \
+            --workdir /workspace/integration-tests \
+            kmp-devcontainer:ci \
+            gradle --no-daemon --project-cache-dir /home/node/.gradle/project-cache \
+              build -PartifactRoot=/artifacts
+
+      - name: Upload target artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kmp-integration-artifacts
+          path: ${{ runner.temp }}/kmp-integration-artifacts
+          if-no-files-found: error
+          compression-level: 0
+
+  run-native-targets:
+    name: Run ${{ matrix.target }} on ${{ matrix.runner }}
+    needs: build-container-and-integration-artifacts
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: jvm
+            runner: ubuntu-26.04
+          - target: linuxX64
+            runner: ubuntu-26.04
+          - target: linuxArm64
+            runner: ubuntu-26.04-arm
+          - target: mingwX64
+            runner: windows-2025
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download target artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: kmp-integration-artifacts
+          path: ${{ runner.temp }}/kmp-integration-artifacts
+
+      - name: Set up JDK
+        if: matrix.target == 'jvm'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Run on native host
+        if: matrix.target != 'mingwX64'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ARTIFACT_DIR: ${{ runner.temp }}/kmp-integration-artifacts/${{ matrix.target }}
+        run: bash integration-tests/run.sh "$TARGET" "$ARTIFACT_DIR"
+
+      - name: Run on native Windows host
+        if: matrix.target == 'mingwX64'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          artifact_dir="$(cygpath -u "$RUNNER_TEMP")/kmp-integration-artifacts/$TARGET"
+          bash integration-tests/run.sh "$TARGET" "$artifact_dir"
+
+  run-android-targets:
+    name: Run Android emulator-compatible targets
+    needs: build-container-and-integration-artifacts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download target artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: kmp-integration-artifacts
+          path: ${{ runner.temp }}/kmp-integration-artifacts
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run Android and Android Native targets
+        # Android 11 x86_64 runs x86/x86_64 natively and ARM64 through ABI translation.
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          script: >-
+            for target in android androidNativeArm64 androidNativeX64 androidNativeX86;
+            do bash integration-tests/run.sh "$target" "$RUNNER_TEMP/kmp-integration-artifacts/$target" || exit 1;
+            done
+
+  build-test-apple-native:
+    name: Build final Apple binaries and test on native macOS
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode supported by the pinned Kotlin version
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: 26.4.1
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.7.0
+
+      - name: Link every Apple framework with C interop and run native tests
+        working-directory: integration-tests/apple-smoke
+        run: gradle --no-daemon appleTargetsSmoke
+
+  publish-image:
+    name: Publish semantic Docker image tags
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: [run-native-targets, run-android-targets, build-test-apple-native]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate semantic image tags
+        id: metadata
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/lettercode/kmp-devcontainer
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=latest
+
+      - name: Build and publish image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
