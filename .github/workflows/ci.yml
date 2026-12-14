@@ -23,35 +23,15 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Prepare Gradle, Kotlin/Native, and artifact directories
+      - name: Prepare integration artifact directory
         run: |
-          mkdir -p "$RUNNER_TEMP/kmp-gradle-cache" "$RUNNER_TEMP/kmp-konan-cache" \
-            "$RUNNER_TEMP/kmp-gradle-build/shared" "$RUNNER_TEMP/kmp-gradle-build/android-app" \
-            "$RUNNER_TEMP/kmp-kotlin-js-store" "$RUNNER_TEMP/kmp-integration-artifacts" \
-            "$GITHUB_WORKSPACE/integration-tests/shared/build" \
-            "$GITHUB_WORKSPACE/integration-tests/android-app/build" \
-            "$GITHUB_WORKSPACE/integration-tests/kotlin-js-store"
+          mkdir -p "$RUNNER_TEMP/kmp-integration-artifacts"
           # Gradle 9.7 requires project directories to be writable. The container
           # runs as node, while the checkout belongs to the GitHub runner.
           chmod a+rwX "$GITHUB_WORKSPACE/integration-tests" \
             "$GITHUB_WORKSPACE/integration-tests/shared" \
             "$GITHUB_WORKSPACE/integration-tests/android-app"
-          chmod -R a+rwX "$RUNNER_TEMP/kmp-gradle-cache" "$RUNNER_TEMP/kmp-konan-cache" \
-            "$RUNNER_TEMP/kmp-gradle-build" "$RUNNER_TEMP/kmp-kotlin-js-store" \
-            "$RUNNER_TEMP/kmp-integration-artifacts"
-
-      - name: Cache Gradle and Kotlin/Native files
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ runner.temp }}/kmp-gradle-cache
-            ${{ runner.temp }}/kmp-konan-cache
-          key: kmp-gradle-${{ hashFiles('integration-tests/**', 'Dockerfile') }}
-          restore-keys: |
-            kmp-gradle-
-
-      - name: Make the restored build caches writable in the container
-        run: chmod -R a+rwX "$RUNNER_TEMP/kmp-gradle-cache" "$RUNNER_TEMP/kmp-konan-cache"
+          chmod a+rwX "$RUNNER_TEMP/kmp-integration-artifacts"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -78,14 +58,9 @@ jobs:
           docker run --rm \
             --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace" \
             --mount "type=bind,source=$RUNNER_TEMP/kmp-integration-artifacts,target=/artifacts" \
-            --mount "type=bind,source=$RUNNER_TEMP/kmp-gradle-cache,target=/home/node/.gradle" \
-            --mount "type=bind,source=$RUNNER_TEMP/kmp-konan-cache,target=/home/node/.konan" \
-            --mount "type=bind,source=$RUNNER_TEMP/kmp-gradle-build/shared,target=/workspace/integration-tests/shared/build" \
-            --mount "type=bind,source=$RUNNER_TEMP/kmp-gradle-build/android-app,target=/workspace/integration-tests/android-app/build" \
-            --mount "type=bind,source=$RUNNER_TEMP/kmp-kotlin-js-store,target=/workspace/integration-tests/kotlin-js-store" \
             --workdir /workspace/integration-tests \
             kmp-devcontainer:ci \
-            gradle --no-daemon $GRADLE_INFO_FLAG --project-cache-dir /home/node/.gradle/project-cache \
+            gradle --no-daemon $GRADLE_INFO_FLAG \
               build -PartifactRoot=/artifacts
 
       - name: Upload target artifacts
