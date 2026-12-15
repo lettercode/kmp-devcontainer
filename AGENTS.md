@@ -3,16 +3,33 @@
 ## Purpose and layout
 
 This repository builds a reusable Linux development container for Kotlin Multiplatform projects and contains its CI and integration coverage.
-The repository root has no Gradle build or wrapper; the standalone `integration-tests/` fixture has a Gradle Kotlin Script build.
+The repository root has no Gradle build or wrapper; the standalone `integration-tests/` fixture is a Kotlin Toolchain project.
+Its `project.yaml` and `module.yaml` files define the modules and target products, and its checked-in `kotlin` wrappers pin the CLI.
 `Dockerfile` builds the image; `dist/devcontainer.json` is the consumer configuration for the published image; documentation lives in `README.md`.
 Keep these files and CI coverage in sync.
+
+## Kotlin Toolchain workflow
+
+- Run the fixture from `integration-tests/` so its wrapper finds the adjacent `project.yaml` and module definitions.
+  Use `./kotlin --help` and `./kotlin <command> --help` for supported commands and options.
+- Keep the Linux and Windows wrappers aligned on the Kotlin Toolchain version and checksum.
+  Keep the Kotlin compiler version in `integration-tests/templates/kotlin-version.module-template.yaml` aligned with the intended fixture version.
+- `integration-tests/.codex/config.toml` contains local MCP registrations and is intentionally ignored by Git.
+  The `klibs` MCP can help with Kotlin library discovery.
+- The Compose Hot Reload MCP applies only to a Compose application started with `--compose-hot-reload`.
+  The current smoke fixture has no Compose UI, so this MCP is not part of its build or CI coverage.
+- When developing a Compose UI in a Kotlin Toolchain project, start the app with `./kotlin run -m <module> --compose-hot-reload`.
+  Use MCP `status` as the readiness signal, then use `reload` or `await_reload` after UI edits.
+  If startup fails, inspect `lastError` from `status` and use `get_logs` for details.
+  Prefer headless mode when it is available.
 
 ## Container design
 
 - The base image is Node.js on Debian Trixie, with Eclipse Temurin JDK copied in from the matching Ubuntu Noble image.
   `JAVA_VERSION` and `NODE_VERSION` are Docker build arguments.
-- Gradle 9.7.0 is installed for the `integration-tests/` Kotlin Multiplatform build.
-  `GRADLE_VERSION` and `GRADLE_SHA256` are configurable Docker build arguments.
+- The Kotlin Toolchain CLI is pinned by the checksum-bearing wrappers in `integration-tests/`.
+  Kotlin compiler version `2.4.21` is pinned in `integration-tests/templates/kotlin-version.module-template.yaml`.
+- The image does not install Gradle globally; the Kotlin Toolchain provisions the build engine it needs for the integration fixture.
 - Android command-line tools, platform, build tools, and NDK versions are build arguments in `Dockerfile`.
   The command-line tools archive is pinned by `ANDROID_CMDLINE_TOOLS_SHA256`; update the digest whenever its version or download changes.
 - The image installs Rust with rustup (`RUST_TOOLCHAIN`), Linux build tools, and cross-compilers for AArch64 Linux and MinGW x86-64.
@@ -28,10 +45,13 @@ Apple targets are also excluded from this repository's CI; consumers own Apple b
 ## CI and integration coverage
 
 CI builds the image and a small Kotlin Multiplatform smoke fixture, rather than relying only on static checks of the Dockerfile.
-The standard `org.jetbrains.kotlin.multiplatform` plugin configures targets and source sets in `integration-tests/shared/`; Android instrumentation is hosted by the separate `integration-tests/android-app/` application module.
-The Linux fixture exercises Rust JNI and C interop and executes artifacts on suitable runners.
-The `mingwX64` artifact is cross-compiled and staged in the container and run on a native Windows x64 runner.
-The integration fixture does not validate Gradle or Kotlin Gradle Plugin compatibility for consuming projects, which use their own Gradle wrappers.
+The `integration-tests/shared/` Kotlin Multiplatform library owns common code, target configuration, and platform tests; `integration-tests/android-app/` is the Android instrumentation host.
+`integration-tests/build.sh` compiles the supporting Rust and C libraries, builds all configured targets, runs JVM and Wasm tests, and stages native test executables for native runners.
+The JVM tests exercise Rust JNI, and the Linux and Windows native tests exercise C interop and run on matching native runners.
+The `mingwX64` test executable is cross-compiled and staged in the container, then run on a native Windows x64 runner.
+The Android Native x86 and x64 test executables exercise C interop and run directly on matching emulator ABIs.
+The Android Native ARM64 test executable also exercises C interop; CI runs it through the ARM64 executable translator in an API 35 x86_64 emulator and requires its test marker and successful exit.
+The integration fixture does not validate consumer Gradle or Kotlin Gradle Plugin configuration, and consumers use their own Gradle wrappers.
 Keep host-specific execution on runners matching the output platform.
 Make target-to-runner mappings explicit and keep them aligned with the README and workflow matrix.
 If an output cannot be run in the available CI environment, say so clearly instead of reporting it as runtime-tested.
@@ -41,12 +61,12 @@ Do not prefix Git version tags with `v`.
 Keep the semantic image tags and the image tag in `dist/devcontainer.json` aligned.
 
 Keep smoke fixtures small and focused on the tools and targets this container promises.
-Because the repository has no root Gradle build, run Gradle commands from `integration-tests/` or a consumer project, not from the repository root.
+Because the repository has no root Gradle build, run `bash build.sh [artifactRoot]` from `integration-tests/` for the fixture and run Gradle commands from a consumer project, not from the repository root.
 Prefer reproducible version pins in CI; changes to image toolchain versions should be reviewed alongside affected integration coverage.
 
 ## Change guidance
 
-- Keep Docker build arguments configurable and avoid silently changing pinned toolchain versions.
+- Keep Docker build arguments configurable and avoid silently changing pinned container or Kotlin Toolchain versions.
 - When adding a compiler, SDK component, or environment variable, update the README and the integration coverage that proves it is usable.
 - Preserve the unprivileged `node` development user and workspace path unless a change has a clear, documented requirement.
 - Do not claim a target is supported based only on installed packages.
