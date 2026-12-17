@@ -23,9 +23,17 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Restore Kotlin Toolchain cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/kotlin-toolchain-cache
+          key: kotlin-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('integration-tests/kotlin', 'integration-tests/kotlin.bat', 'integration-tests/project.yaml', 'integration-tests/**/module.yaml', 'integration-tests/templates/kotlin-version.module-template.yaml') }}
+          restore-keys: |
+            kotlin-toolchain-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Prepare integration artifact directory
         run: |
-          mkdir -p "$RUNNER_TEMP/kmp-integration-artifacts" "$GITHUB_WORKSPACE/.pnpm-store"
+          mkdir -p "$RUNNER_TEMP/kmp-integration-artifacts" "$RUNNER_TEMP/kotlin-toolchain-cache" "$GITHUB_WORKSPACE/.pnpm-store"
           # The container runs as node and writes build outputs, generated interop inputs, the PNPM cache, and staged artifacts.
           chmod a+rwX "$GITHUB_WORKSPACE/integration-tests" \
             "$GITHUB_WORKSPACE/integration-tests/android-app" \
@@ -33,7 +41,9 @@ jobs:
             "$GITHUB_WORKSPACE/integration-tests/shared/cinterop@linuxArm64" \
             "$GITHUB_WORKSPACE/integration-tests/shared/cinterop@mingwX64" \
             "$RUNNER_TEMP/kmp-integration-artifacts" \
+            "$RUNNER_TEMP/kotlin-toolchain-cache" \
             "$GITHUB_WORKSPACE/.pnpm-store"
+          chmod -R a+rwX "$RUNNER_TEMP/kotlin-toolchain-cache"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -58,6 +68,7 @@ jobs:
           docker run --rm \
             --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace" \
             --mount "type=bind,source=$RUNNER_TEMP/kmp-integration-artifacts,target=/artifacts" \
+            --mount "type=bind,source=$RUNNER_TEMP/kotlin-toolchain-cache,target=/home/node/.cache/JetBrains/Kotlin" \
             --workdir /workspace/integration-tests \
             kmp-devcontainer:ci \
             bash build.sh /artifacts
