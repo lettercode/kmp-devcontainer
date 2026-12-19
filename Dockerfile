@@ -5,8 +5,6 @@ FROM eclipse-temurin:${JAVA_VERSION}-jdk-noble AS temurin
 
 FROM node:${NODE_VERSION}-trixie
 
-ARG GRADLE_VERSION=9.7.0
-ARG GRADLE_SHA256=84fbba45c7f4c64abc77460e1c00f541e9f960e3c7ed2538f1ede19eacd873ae
 ARG ANDROID_CMDLINE_TOOLS_VERSION=15859902
 ARG ANDROID_CMDLINE_TOOLS_SHA256=4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583
 ARG ANDROID_PLATFORM=android-37.2
@@ -24,7 +22,7 @@ ENV JAVA_HOME=/opt/java/openjdk \
 
 COPY --from=temurin /opt/java/openjdk /opt/java/openjdk
 
-ENV PATH=/home/node/.cargo/bin:/opt/gradle/bin:/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:/opt/java/openjdk/bin:${PATH}
+ENV PATH=/home/node/.cargo/bin:/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:/opt/java/openjdk/bin:${PATH}
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -63,14 +61,6 @@ RUN apt-get update \
         xz-utils \
         zip \
     && rm -rf /var/lib/apt/lists/*
-
-RUN curl --fail --location --silent --show-error --retry 3 \
-        "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" \
-        -o /tmp/gradle.zip \
-    && echo "${GRADLE_SHA256}  /tmp/gradle.zip" | sha256sum --check - \
-    && unzip -q /tmp/gradle.zip -d /opt \
-    && ln -s "/opt/gradle-${GRADLE_VERSION}" /opt/gradle \
-    && rm /tmp/gradle.zip
 
 RUN mkdir -p /opt/android-sdk/cmdline-tools/latest \
     && curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_VERSION}_latest.zip" -o /tmp/android-command-line-tools.zip \

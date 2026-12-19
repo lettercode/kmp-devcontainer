@@ -1,0 +1,4 @@
+headers = probe.h
+package = probe
+staticLibraries = libprobe.a
+libraryPaths = @LIBRARY_PATH@
