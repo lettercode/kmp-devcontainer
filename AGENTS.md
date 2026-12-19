@@ -28,7 +28,7 @@ Keep these files and CI coverage in sync.
 - The base image is Node.js on Debian Trixie, with Eclipse Temurin JDK copied in from the matching Ubuntu Noble image.
   `JAVA_VERSION` and `NODE_VERSION` are Docker build arguments.
 - The Kotlin Toolchain CLI is pinned by the checksum-bearing wrappers in `integration-tests/`.
-  Kotlin compiler version `2.4.21` is pinned in `integration-tests/templates/kotlin-version.module-template.yaml`.
+  Kotlin Toolchain version `0.15.0` is pinned in the wrappers, and Kotlin compiler version `2.5.0` is pinned in `integration-tests/templates/kotlin-version.module-template.yaml`.
 - The image does not install Gradle globally; the Kotlin Toolchain provisions the build engine it needs for the integration fixture.
 - Android command-line tools, platform, build tools, and NDK versions are build arguments in `Dockerfile`.
   The command-line tools archive is pinned by `ANDROID_CMDLINE_TOOLS_SHA256`; update the digest whenever its version or download changes.
@@ -38,6 +38,7 @@ Keep these files and CI coverage in sync.
   Consumers copy this file and do not need the Dockerfile.
 
 The devcontainer targets are JVM, Android, wasmJs, linuxX64, linuxArm64, mingwX64, androidNativeArm64, androidNativeX64, and androidNativeX86.
+Kotlin 2.5.0 deprecates the Android Native targets; keep their CI coverage while the compiler supports them.
 The image runs on Linux: targets that need another CPU architecture are cross-compiled in the container, then their outputs must be exercised by CI on an appropriate native runner when that is supported.
 Apple targets are excluded from the devcontainer flow because Apple SDKs and C interop require macOS with Xcode.
 Apple targets are also excluded from this repository's CI; consumers own Apple builds and tests in their macOS and Xcode workflows.

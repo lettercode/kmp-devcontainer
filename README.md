@@ -35,7 +35,7 @@ The JVM test checks Rust JNI, and the Android instrumentation test checks an NDK
 Inside the devcontainer, run `bash build.sh` from `integration-tests/` to build the fixture and stage its artifacts under `integration-tests/build/artifacts/`.
 CI runs `bash build.sh /artifacts` to stage the outputs in its shared artifact directory.
 The Android Native x86, x64, and ARM64 test executables are staged beside the APK.
-Kotlin Toolchain 0.14.1 is pinned by the checked-in wrappers, and Kotlin 2.4.21 is pinned in the shared module template.
+Kotlin Toolchain 0.15.0 is pinned by the checked-in wrappers, and Kotlin 2.5.0 is pinned in the shared module template.
 The Kotlin Toolchain release owns its Android Gradle Plugin integration version.
 
 | Kotlin target | Where CI builds it | Where CI runs it |
@@ -52,6 +52,7 @@ The Kotlin Toolchain release owns its Android Gradle Plugin integration version.
 The Kotlin Toolchain does not provide an Android Native application product for this fixture.
 CI runs Kotlin Native output directly for Android Native x86 and x64.
 CI runs the Android Native ARM64 test executable through the API 35 emulator's ARM64 executable translator and requires the binary to exit successfully with the expected C pointer width.
+Kotlin 2.5.0 deprecates the Android Native targets; this fixture continues to compile and run them while the compiler supports them.
 Repository CI does not build or test Apple targets.
 
 ## Image releases
