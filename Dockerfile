@@ -88,7 +88,11 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-ini
     && rm /tmp/rustup-init.sh
 
 USER root
-RUN apt-get update \
+RUN groupadd --system android-sdk \
+    && usermod --append --groups android-sdk node \
+    && chown -R root:android-sdk /opt/android-sdk \
+    && chmod -R g+rwX /opt/android-sdk \
+    && apt-get update \
     && apt-get install -y --no-install-recommends chromium \
     && rm -rf /var/lib/apt/lists/*
 USER node

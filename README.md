@@ -18,6 +18,9 @@ To use the image from Docker without VS Code, run this from your project root.
 docker run --rm -it -v "$PWD:/workspace" -w /workspace ghcr.io/lettercode/kmp-devcontainer:1 bash
 ```
 
+On Linux, this direct Docker command uses the image's default `node` UID and GID of `1000`.
+Use the Dev Containers extension or CLI with the copied configuration when the host IDs differ, so the workspace bind mount remains writable by `node`.
+
 Run Gradle builds for supported targets with your project's wrapper inside the container.
 The integration fixture uses the Kotlin Toolchain and does not install a global Gradle command in the image.
 

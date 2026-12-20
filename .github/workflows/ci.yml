@@ -33,17 +33,19 @@ jobs:
 
       - name: Prepare integration artifact directory
         run: |
-          mkdir -p "$RUNNER_TEMP/kmp-integration-artifacts" "$RUNNER_TEMP/kotlin-toolchain-cache" "$GITHUB_WORKSPACE/.pnpm-store"
-          # The container runs as node and writes build outputs, generated interop inputs, the PNPM cache, and staged artifacts.
-          chmod a+rwX "$GITHUB_WORKSPACE/integration-tests" \
-            "$GITHUB_WORKSPACE/integration-tests/android-app" \
-            "$GITHUB_WORKSPACE/integration-tests/shared/cinterop@linuxX64" \
-            "$GITHUB_WORKSPACE/integration-tests/shared/cinterop@linuxArm64" \
-            "$GITHUB_WORKSPACE/integration-tests/shared/cinterop@mingwX64" \
-            "$RUNNER_TEMP/kmp-integration-artifacts" \
-            "$RUNNER_TEMP/kotlin-toolchain-cache" \
-            "$GITHUB_WORKSPACE/.pnpm-store"
-          chmod -R a+rwX "$RUNNER_TEMP/kotlin-toolchain-cache"
+          mkdir -p "$RUNNER_TEMP/kmp-integration-artifacts" "$RUNNER_TEMP/kotlin-toolchain-cache" "$GITHUB_WORKSPACE/.pnpm-store" "$HOME/.m2"
+
+      - name: Install pinned Dev Containers CLI
+        run: npm install --global --prefix "$RUNNER_TEMP/devcontainer-cli" @devcontainers/cli@0.90.0
+
+      - name: Prepare CI Dev Container configuration
+        run: |
+          jq \
+            --arg image "kmp-devcontainer:ci" \
+            --arg artifactMount "source=$RUNNER_TEMP/kmp-integration-artifacts,target=/artifacts,type=bind" \
+            --arg kotlinCacheMount "source=$RUNNER_TEMP/kotlin-toolchain-cache,target=/home/node/.cache/JetBrains/Kotlin,type=bind" \
+            '.image = $image | .mounts += [$artifactMount, $kotlinCacheMount]' \
+            dist/devcontainer.json > "$RUNNER_TEMP/devcontainer.json"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -65,13 +67,25 @@ jobs:
       - name: Build all KMP targets, run JVM and Wasm tests, and stage native artifacts
         run: |
           set -euo pipefail
-          docker run --rm \
-            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace" \
-            --mount "type=bind,source=$RUNNER_TEMP/kmp-integration-artifacts,target=/artifacts" \
-            --mount "type=bind,source=$RUNNER_TEMP/kotlin-toolchain-cache,target=/home/node/.cache/JetBrains/Kotlin" \
-            --workdir /workspace/integration-tests \
-            kmp-devcontainer:ci \
-            bash build.sh /artifacts
+          devcontainer="$RUNNER_TEMP/devcontainer-cli/bin/devcontainer"
+          "$devcontainer" up \
+            --workspace-folder "$GITHUB_WORKSPACE" \
+            --config "$RUNNER_TEMP/devcontainer.json" \
+            --no-lockfile
+          "$devcontainer" exec \
+            --workspace-folder "$GITHUB_WORKSPACE" \
+            --config "$RUNNER_TEMP/devcontainer.json" \
+            -- bash -lc 'cd /workspace/integration-tests && exec bash build.sh /artifacts'
+
+      - name: Stop CI Dev Container
+        if: always()
+        run: |
+          devcontainer="$RUNNER_TEMP/devcontainer-cli/bin/devcontainer"
+          if [[ -x $devcontainer && -f $RUNNER_TEMP/devcontainer.json ]]; then
+            "$devcontainer" down \
+              --workspace-folder "$GITHUB_WORKSPACE" \
+              --config "$RUNNER_TEMP/devcontainer.json" || true
+          fi
 
       - name: Upload target artifacts
         uses: actions/upload-artifact@v4
