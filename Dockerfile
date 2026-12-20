@@ -62,13 +62,17 @@ RUN apt-get update \
         zip \
     && rm -rf /var/lib/apt/lists/*
 
-RUN mkdir -p /opt/android-sdk/cmdline-tools/latest \
+RUN --mount=type=bind,source=docker/write-cmdline-tools-package.py,target=/tmp/write-cmdline-tools-package.py \
+    mkdir -p /opt/android-sdk/cmdline-tools \
     && curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_VERSION}_latest.zip" -o /tmp/android-command-line-tools.zip \
     && echo "${ANDROID_CMDLINE_TOOLS_SHA256}  /tmp/android-command-line-tools.zip" | sha256sum -c - \
-    && mkdir -p /tmp/android-command-line-tools \
-    && unzip -q /tmp/android-command-line-tools.zip -d /tmp/android-command-line-tools \
-    && mv /tmp/android-command-line-tools/cmdline-tools/* /opt/android-sdk/cmdline-tools/latest/ \
-    && rm -rf /tmp/android-command-line-tools /tmp/android-command-line-tools.zip \
+    && unzip -q /tmp/android-command-line-tools.zip -d /opt/android-sdk/cmdline-tools \
+    && mv /opt/android-sdk/cmdline-tools/cmdline-tools /opt/android-sdk/cmdline-tools/latest \
+    && test -x /opt/android-sdk/cmdline-tools/latest/bin/android \
+    && python3 /tmp/write-cmdline-tools-package.py \
+        /opt/android-sdk/cmdline-tools/latest/source.properties \
+        /opt/android-sdk/cmdline-tools/latest/package.xml \
+    && rm /tmp/android-command-line-tools.zip \
     && chown -R node:node /opt/android-sdk
 
 USER node
