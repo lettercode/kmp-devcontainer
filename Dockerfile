@@ -62,16 +62,12 @@ RUN apt-get update \
         zip \
     && rm -rf /var/lib/apt/lists/*
 
-RUN --mount=type=bind,source=docker/write-cmdline-tools-package.py,target=/tmp/write-cmdline-tools-package.py \
-    mkdir -p /opt/android-sdk/cmdline-tools \
+RUN mkdir -p /opt/android-sdk/cmdline-tools \
     && curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_VERSION}_latest.zip" -o /tmp/android-command-line-tools.zip \
     && echo "${ANDROID_CMDLINE_TOOLS_SHA256}  /tmp/android-command-line-tools.zip" | sha256sum -c - \
     && unzip -q /tmp/android-command-line-tools.zip -d /opt/android-sdk/cmdline-tools \
     && mv /opt/android-sdk/cmdline-tools/cmdline-tools /opt/android-sdk/cmdline-tools/latest \
     && test -x /opt/android-sdk/cmdline-tools/latest/bin/android \
-    && python3 /tmp/write-cmdline-tools-package.py \
-        /opt/android-sdk/cmdline-tools/latest/source.properties \
-        /opt/android-sdk/cmdline-tools/latest/package.xml \
     && rm /tmp/android-command-line-tools.zip \
     && chown -R node:node /opt/android-sdk
 
@@ -86,6 +82,12 @@ RUN mkdir -p /home/node/.android \
         "build-tools/${ANDROID_BUILD_TOOLS_VERSION}" \
     && yes | android sdk install --canary \
         "platforms/${ANDROID_PLATFORM}"
+
+RUN --mount=type=bind,source=docker/write-cmdline-tools-package.py,target=/tmp/write-cmdline-tools-package.py \
+    python3 /tmp/write-cmdline-tools-package.py \
+        /opt/android-sdk/cmdline-tools/latest/source.properties \
+        /opt/android-sdk/platform-tools/package.xml \
+        /opt/android-sdk/cmdline-tools/latest/package.xml
 
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh \
     && sh /tmp/rustup-init.sh -y --no-modify-path --default-toolchain "${RUST_TOOLCHAIN}" --profile minimal \
