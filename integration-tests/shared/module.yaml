@@ -1,0 +1,29 @@
+product:
+  type: kmp/lib
+  platforms:
+    - jvm
+    - android
+    - wasmJs
+    - linuxX64
+    - linuxArm64
+    - mingwX64
+    - androidNativeArm64
+    - androidNativeX64
+    - androidNativeX86
+
+apply:
+  - //templates/kotlin-version.module-template.yaml
+
+settings:
+  android:
+    namespace: dev.kmpdevcontainer.shared
+    compileSdk:
+      apiLevel: 37
+      minorApiLevel: 2
+    minSdk: 23
+  jvm:
+    release: 17
+    jdk:
+      version: 25
+      distributions: [ temurin ]
+      selectionMode: javaHome

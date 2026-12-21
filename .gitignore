@@ -1,5 +1,10 @@
 /.idea/
+/.pnpm-store/
 /integration-tests/.gradle/
 /integration-tests/**/.gradle/
 /integration-tests/**/build/
 /integration-tests/kotlin-js-store/
+/integration-tests/android-app/jniLibs/
+/integration-tests/shared/cinterop@linuxX64/probe.def
+/integration-tests/shared/cinterop@linuxArm64/probe.def
+/integration-tests/shared/cinterop@mingwX64/probe.def

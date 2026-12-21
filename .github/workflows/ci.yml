@@ -16,22 +16,36 @@ concurrency:
 
 jobs:
   build-container-and-integration-artifacts:
-    name: Build devcontainer, then Kotlin target artifacts
+    name: Build the KMP fixture and stage target test artifacts
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Restore Kotlin Toolchain cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/kotlin-toolchain-cache
+          key: kotlin-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('integration-tests/kotlin', 'integration-tests/kotlin.bat', 'integration-tests/project.yaml', 'integration-tests/**/module.yaml', 'integration-tests/templates/kotlin-version.module-template.yaml') }}
+          restore-keys: |
+            kotlin-toolchain-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Prepare integration artifact directory
         run: |
-          mkdir -p "$RUNNER_TEMP/kmp-integration-artifacts"
-          # Gradle 9.7 requires project directories to be writable. The container
-          # runs as node, while the checkout belongs to the GitHub runner.
-          chmod a+rwX "$GITHUB_WORKSPACE/integration-tests" \
-            "$GITHUB_WORKSPACE/integration-tests/shared" \
-            "$GITHUB_WORKSPACE/integration-tests/android-app"
-          chmod a+rwX "$RUNNER_TEMP/kmp-integration-artifacts"
+          mkdir -p "$RUNNER_TEMP/kmp-integration-artifacts" "$RUNNER_TEMP/kotlin-toolchain-cache" "$GITHUB_WORKSPACE/.pnpm-store" "$HOME/.m2"
+
+      - name: Install pinned Dev Containers CLI
+        run: npm install --global --prefix "$RUNNER_TEMP/devcontainer-cli" @devcontainers/cli@0.90.0
+
+      - name: Prepare CI Dev Container configuration
+        run: |
+          jq \
+            --arg image "kmp-devcontainer:ci" \
+            --arg artifactMount "source=$RUNNER_TEMP/kmp-integration-artifacts,target=/artifacts,type=bind" \
+            --arg kotlinCacheMount "source=$RUNNER_TEMP/kotlin-toolchain-cache,target=/home/node/.cache/JetBrains/Kotlin,type=bind" \
+            '.image = $image | .mounts += [$artifactMount, $kotlinCacheMount]' \
+            dist/devcontainer.json > "$RUNNER_TEMP/devcontainer.json"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -50,18 +64,28 @@ jobs:
           cache-from: type=gha,scope=kmp-devcontainer
           cache-to: type=gha,mode=max,scope=kmp-devcontainer,ignore-error=true
 
-      - name: Build Linux, Windows, Android, and Wasm targets and stage artifacts in the container
-        env:
-          GRADLE_INFO_FLAG: ${{ runner.debug == '1' && '--info' || '' }}
+      - name: Build all KMP targets, run JVM and Wasm tests, and stage native artifacts
         run: |
           set -euo pipefail
-          docker run --rm \
-            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace" \
-            --mount "type=bind,source=$RUNNER_TEMP/kmp-integration-artifacts,target=/artifacts" \
-            --workdir /workspace/integration-tests \
-            kmp-devcontainer:ci \
-            gradle --no-daemon $GRADLE_INFO_FLAG \
-              build -PartifactRoot=/artifacts
+          devcontainer="$RUNNER_TEMP/devcontainer-cli/bin/devcontainer"
+          "$devcontainer" up \
+            --workspace-folder "$GITHUB_WORKSPACE" \
+            --config "$RUNNER_TEMP/devcontainer.json" \
+            --no-lockfile
+          "$devcontainer" exec \
+            --workspace-folder "$GITHUB_WORKSPACE" \
+            --config "$RUNNER_TEMP/devcontainer.json" \
+            -- bash -lc 'cd /workspace/integration-tests && exec bash build.sh /artifacts'
+
+      - name: Stop CI Dev Container
+        if: always()
+        run: |
+          devcontainer="$RUNNER_TEMP/devcontainer-cli/bin/devcontainer"
+          if [[ -x $devcontainer && -f $RUNNER_TEMP/devcontainer.json ]]; then
+            "$devcontainer" down \
+              --workspace-folder "$GITHUB_WORKSPACE" \
+              --config "$RUNNER_TEMP/devcontainer.json" || true
+          fi
 
       - name: Upload target artifacts
         uses: actions/upload-artifact@v4
@@ -80,8 +104,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: jvm
-            runner: ubuntu-26.04
           - target: linuxX64
             runner: ubuntu-26.04
           - target: linuxArm64
@@ -96,34 +118,17 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: kmp-integration-artifacts
-          path: ${{ runner.temp }}/kmp-integration-artifacts
-
-      - name: Set up JDK
-        if: matrix.target == 'jvm'
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '25'
+          path: kmp-integration-artifacts
 
       - name: Run on native host
-        if: matrix.target != 'mingwX64'
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-          ARTIFACT_DIR: ${{ runner.temp }}/kmp-integration-artifacts/${{ matrix.target }}
-        run: bash integration-tests/run.sh "$TARGET" "$ARTIFACT_DIR"
-
-      - name: Run on native Windows host
-        if: matrix.target == 'mingwX64'
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          artifact_dir="$(cygpath -u "$RUNNER_TEMP")/kmp-integration-artifacts/$TARGET"
-          bash integration-tests/run.sh "$TARGET" "$artifact_dir"
+          bash integration-tests/run.sh "$TARGET" "kmp-integration-artifacts/$TARGET"
 
   run-android-targets:
-    name: Run Android emulator-compatible targets
+    name: Run Android instrumentation and native ABI probes
     needs: build-container-and-integration-artifacts
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -135,7 +140,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: kmp-integration-artifacts
-          path: ${{ runner.temp }}/kmp-integration-artifacts
+          path: kmp-integration-artifacts
 
       - name: Enable KVM
         run: |
@@ -143,22 +148,51 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run Android and Android Native targets
-        # Android 11 x86_64 runs x86/x86_64 natively and ARM64 through ABI translation.
+      - name: Run Android instrumentation and native ABI probes
+        # Android 11 x86_64 runs the Kotlin Native x86 and x64 binaries; ARM64 runs in the API 35 job below.
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: 30
           target: google_apis
           arch: x86_64
           script: >-
-            for target in android androidNativeArm64 androidNativeX64 androidNativeX86;
-            do bash integration-tests/run.sh "$target" "$RUNNER_TEMP/kmp-integration-artifacts/$target" || exit 1;
+            for target in android androidNativeX64 androidNativeX86;
+            do bash integration-tests/run.sh "$target" kmp-integration-artifacts/android || exit 1;
             done
+
+  run-android-native-arm64:
+    name: Run androidNativeArm64 on Android API 35
+    needs: build-container-and-integration-artifacts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download target artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: kmp-integration-artifacts
+          path: kmp-integration-artifacts
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run ARM64 Kotlin Native binary on Android API 35
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          script: bash integration-tests/run.sh androidNativeArm64 kmp-integration-artifacts/android
 
   publish-image:
     name: Publish semantic Docker image tags
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: [run-native-targets, run-android-targets]
+    needs: [run-native-targets, run-android-targets, run-android-native-arm64]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

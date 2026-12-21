@@ -3,6 +3,7 @@
   "image": "ghcr.io/lettercode/kmp-devcontainer:1",
   "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
   "workspaceFolder": "/workspace",
+  "updateRemoteUserUID": true,
   "mounts": [
     "source=${localEnv:HOME}/.m2,target=/home/node/.m2,type=bind"
   ],
